@@ -13,6 +13,7 @@ import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vandam.zero.camera.CameraController
+import com.vandam.zero.camera.ColorStyle
 import com.vandam.zero.lens.LensProfile
 import com.vandam.zero.lens.LensProfiles
 import kotlinx.coroutines.Job
@@ -79,8 +80,8 @@ class CameraViewModel : ViewModel() {
     private val _bwMode = MutableStateFlow(false)
     val bwMode: StateFlow<Boolean> = _bwMode
 
-    private val _colorMode = MutableStateFlow(false)
-    val colorMode: StateFlow<Boolean> = _colorMode
+    private val _colorStyle = MutableStateFlow(ColorStyle.RGB)
+    val colorStyle: StateFlow<ColorStyle> = _colorStyle
 
     private val _availableFormats = MutableStateFlow<List<Int>>(emptyList())
     val availableFormats: StateFlow<List<Int>> = _availableFormats
@@ -476,7 +477,8 @@ class CameraViewModel : ViewModel() {
             _shutterSpeedNs.value = p.getLong("shutter_speed_ns", 16_666_666L)
             _outputFormat.value = p.getInt("output_format", CameraController.OUTPUT_FORMAT_JPEG)
             _bwMode.value = p.getBoolean("bw_mode", false)
-            _colorMode.value = p.getBoolean("color_mode_bw", false)
+            _colorStyle.value = ColorStyle.fromName(p.getString("color_style", null))
+                ?: if (p.getBoolean("color_mode_bw", false)) ColorStyle.BW else ColorStyle.RGB
             _isFastMode.value = p.getBoolean("fast_mode", false)
             _redTextMode.value = p.getBoolean("red_text_mode", false)
             _oisEnabled.value = p.getBoolean("ois_enabled", true)
@@ -506,7 +508,8 @@ class CameraViewModel : ViewModel() {
             putLong("shutter_speed_ns", _shutterSpeedNs.value)
             putInt("output_format", _outputFormat.value)
             putBoolean("bw_mode", _bwMode.value)
-            putBoolean("color_mode_bw", _colorMode.value)
+            putBoolean("color_mode_bw", _colorStyle.value == ColorStyle.BW)
+            putString("color_style", _colorStyle.value.name)
             putBoolean("fast_mode", _isFastMode.value)
             putBoolean("red_text_mode", _redTextMode.value)
             putBoolean("ois_enabled", _oisEnabled.value)
@@ -552,14 +555,14 @@ class CameraViewModel : ViewModel() {
         }
 
         if (_outputFormat.value != CameraController.OUTPUT_FORMAT_RAW) {
-            _bwMode.value = _colorMode.value
+            _bwMode.value = _colorStyle.value == ColorStyle.BW
         } else {
             _bwMode.value = false
         }
 
         cameraController?.setInitialOutputFormat(_outputFormat.value)
         cameraController?.setFlashEnabled(_flashEnabled.value)
-        cameraController?.setBwMode(_bwMode.value)
+        cameraController?.setColorStyle(effectiveColorStyle())
         cameraController?.setFastMode(_isFastMode.value)
         cameraController?.setOisEnabled(_oisEnabled.value)
         applyProfileToController()
@@ -680,12 +683,12 @@ class CameraViewModel : ViewModel() {
 
                 _isFastMode.value = true
                 _outputFormat.value = CameraController.OUTPUT_FORMAT_JPEG
-                _bwMode.value = _colorMode.value
+                _bwMode.value = _colorStyle.value == ColorStyle.BW
                 _flashEnabled.value = false
                 updateIsoRangeForFormat()
 
                 cameraController?.setFastMode(true)
-                cameraController?.setBwMode(_bwMode.value)
+                cameraController?.setColorStyle(effectiveColorStyle())
                 cameraController?.setFlashEnabled(false)
                 cameraController?.setOutputFormat(CameraController.OUTPUT_FORMAT_JPEG)
             }
@@ -702,7 +705,7 @@ class CameraViewModel : ViewModel() {
                 _bwMode.value = false
                 _outputFormat.value = CameraController.OUTPUT_FORMAT_RAW
                 updateIsoRangeForFormat()
-                cameraController?.setBwMode(false)
+                cameraController?.setColorStyle(ColorStyle.RGB)
                 cameraController?.setOutputFormat(CameraController.OUTPUT_FORMAT_RAW)
             }
 
@@ -715,10 +718,10 @@ class CameraViewModel : ViewModel() {
                     cameraController?.setFlashEnabled(priorFlash)
                 }
 
-                _bwMode.value = _colorMode.value
+                _bwMode.value = _colorStyle.value == ColorStyle.BW
                 _outputFormat.value = newOption
                 updateIsoRangeForFormat()
-                cameraController?.setBwMode(_bwMode.value)
+                cameraController?.setColorStyle(effectiveColorStyle())
                 cameraController?.setOutputFormat(newOption)
             }
         }
@@ -736,13 +739,17 @@ class CameraViewModel : ViewModel() {
         if (_isCapturing.value || _isSaving.value) return
         if (_outputFormat.value == CameraController.OUTPUT_FORMAT_RAW) return
 
-        _colorMode.value = !_colorMode.value
-        _bwMode.value = _colorMode.value
-        cameraController?.setBwMode(_bwMode.value)
+        _colorStyle.value = _colorStyle.value.next()
+        _bwMode.value = _colorStyle.value == ColorStyle.BW
+        cameraController?.setColorStyle(effectiveColorStyle())
         saveSettings()
     }
 
     fun isRawMode(): Boolean = _outputFormat.value == CameraController.OUTPUT_FORMAT_RAW
+
+    /** RAW always saves untouched, so the look only applies to JPEG/HF. */
+    private fun effectiveColorStyle(): ColorStyle =
+        if (_outputFormat.value == CameraController.OUTPUT_FORMAT_RAW) ColorStyle.RGB else _colorStyle.value
 
     fun getFormatName(
         format: Int,
@@ -899,7 +906,7 @@ class CameraViewModel : ViewModel() {
             _outputFormat.value = CameraController.OUTPUT_FORMAT_JPEG
 
             cameraController?.setFastMode(true)
-            cameraController?.setBwMode(false)
+            cameraController?.setColorStyle(ColorStyle.RGB)
             cameraController?.setOutputFormat(CameraController.OUTPUT_FORMAT_JPEG)
         } else {
             _isFastMode.value = false

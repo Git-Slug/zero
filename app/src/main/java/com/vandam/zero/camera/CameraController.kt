@@ -50,6 +50,41 @@ class CameraController(
         private const val REOPEN_BASE_DELAY_MS = 400L
         private const val DEFAULT_MIN_FOCUS_DIOPTERS = 10f
 
+        // Sepia: grayscale with fixed warm chroma (Cb/U slightly blue-low, Cr/V slightly red-high).
+        private const val SEPIA_U: Byte = 108
+        private const val SEPIA_V: Byte = 146.toByte()
+
+        // Matching RGB offsets for the viewfinder (from the YUV->RGB conversion of the values above).
+        private const val SEPIA_R_OFFSET = 25f
+        private const val SEPIA_G_OFFSET = -6f
+        private const val SEPIA_B_OFFSET = -35f
+
+        /** How strongly IRID tints the photo (0 = off, 1 = full rainbow). */
+        private const val IRID_STRENGTH = 0.3f
+
+        /** How far the tint swings from neutral before clamping (keeps whites pearly, not neon). */
+        private const val IRID_DEPTH = 0.5f
+
+        private const val IRID_SHADER = """
+            uniform shader content;
+            uniform float2 size;
+            uniform float strength;
+
+            float4 main(float2 p) {
+                float4 c = content.eval(p);
+                float2 n = p / size;
+                float lum = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
+                float phase = lum * 1.5
+                    + 0.25 * sin(n.y * 6.3 + 2.0 * sin(n.x * 4.1))
+                    + 0.2 * sin(n.x * 5.7 + 1.7 * sin(n.y * 3.3));
+                float3 rainbow = 0.5 + 0.5 * cos(6.28318 * (phase + float3(0.0, 0.33, 0.67)));
+                float rl = max(dot(rainbow, float3(0.2126, 0.7152, 0.0722)), 0.05);
+                float3 tint = clamp(1.0 + (rainbow / rl - 1.0) * 0.5, 0.6, 1.6);
+                float3 tinted = clamp(c.rgb * tint, 0.0, 1.0);
+                return float4(mix(c.rgb, tinted, strength), c.a);
+            }
+        """
+
         const val OUTPUT_FORMAT_JPEG = 0
         const val OUTPUT_FORMAT_RAW = 2
     }
@@ -89,6 +124,7 @@ class CameraController(
     private var currentOutputFormat: Int = OUTPUT_FORMAT_JPEG
     private var flashEnabled: Boolean = false
     private var bwMode: Boolean = false
+    private var colorStyle: ColorStyle = ColorStyle.RGB
     private var fastMode: Boolean = false
     private var monoFlavor: Boolean = BuildConfig.MONOCHROME_MODE
     private var oisEnabled: Boolean = true
@@ -1057,7 +1093,7 @@ class CameraController(
 
         coroutineScope.launch(Dispatchers.IO) {
             val conversionStart = System.currentTimeMillis()
-            val bytes = yuvToJpeg(image, grayscale = bwMode || monoFlavor)
+            val bytes = yuvToJpeg(image, grayscale = bwMode || monoFlavor, sepia = isSepia())
             val conversionTime = System.currentTimeMillis() - conversionStart
             image.close()
 
@@ -1070,7 +1106,7 @@ class CameraController(
                 return@launch
             }
 
-            val finalBytes = desqueezeIfNeeded(bytes)
+            val finalBytes = developIfNeeded(bytes)
             val previewBitmap = extractPreviewBitmap(finalBytes)
 
             withContext(Dispatchers.Main) {
@@ -1101,7 +1137,7 @@ class CameraController(
     private fun handleVanillaYuvCapture(image: Image) {
         coroutineScope.launch(Dispatchers.IO) {
             val conversionStart = System.currentTimeMillis()
-            val bytes = yuvToJpeg(image, grayscale = bwMode || monoFlavor)
+            val bytes = yuvToJpeg(image, grayscale = bwMode || monoFlavor, sepia = isSepia())
             val conversionTime = System.currentTimeMillis() - conversionStart
             image.close()
 
@@ -1115,7 +1151,7 @@ class CameraController(
                 return@launch
             }
 
-            val finalBytes = desqueezeIfNeeded(bytes)
+            val finalBytes = developIfNeeded(bytes)
             val previewBitmap = extractPreviewBitmap(finalBytes)
 
             withContext(Dispatchers.Main) {
@@ -1130,7 +1166,7 @@ class CameraController(
             val shutterLatency = shutterTimestamp - captureStartTimestamp
             val processLatency = saveCompleteTime - shutterTimestamp
             val totalLatency = saveCompleteTime - captureStartTimestamp
-            val modeName = if (bwMode || monoFlavor) "BW" else "JPG"
+            val modeName = if (bwMode || monoFlavor) "BW" else colorStyle.label
             Log.d(
                 TAG,
                 "Benchmark [$modeName]: shutter=${shutterLatency}ms, convert=${conversionTime}ms, save=${saveTime}ms, total=${totalLatency}ms",
@@ -1150,9 +1186,10 @@ class CameraController(
     private fun yuvToJpeg(
         image: Image,
         grayscale: Boolean = false,
+        sepia: Boolean = false,
     ): ByteArray? =
         try {
-            val yuvBytes = yuv420ToNv21(image, grayscale)
+            val yuvBytes = yuv420ToNv21(image, grayscale, sepia)
             val yuvImage =
                 android.graphics.YuvImage(
                     yuvBytes,
@@ -1177,6 +1214,7 @@ class CameraController(
     private fun yuv420ToNv21(
         image: Image,
         grayscale: Boolean = false,
+        sepia: Boolean = false,
     ): ByteArray {
         val width = image.width
         val height = image.height
@@ -1195,6 +1233,18 @@ class CameraController(
         if (grayscale) {
             copyYPlane(yPlane.buffer, nv21, width, height, yRowStride)
             java.util.Arrays.fill(nv21, ySize, nv21.size, 128.toByte())
+            return nv21
+        }
+
+        if (sepia) {
+            // Keep the luma, replace the chroma with a constant warm tone (NV21 stores V then U).
+            copyYPlane(yPlane.buffer, nv21, width, height, yRowStride)
+            var i = ySize
+            while (i + 1 < nv21.size) {
+                nv21[i] = SEPIA_V
+                nv21[i + 1] = SEPIA_U
+                i += 2
+            }
             return nv21
         }
 
@@ -1582,26 +1632,121 @@ class CameraController(
      * buffer's width, so we shrink the buffer's height by the squeeze factor (no upscaling).
      * 4000x3000 at 1.33x becomes 4000x2256, about 16:9. The EXIF orientation still applies.
      */
-    private fun desqueezeIfNeeded(jpegBytes: ByteArray): ByteArray {
+    private fun developIfNeeded(jpegBytes: ByteArray): ByteArray {
         val factor = squeeze
-        if (factor <= 1.01f) return jpegBytes
+        val irid = isIrid()
+        if (factor <= 1.01f && !irid) return jpegBytes
         return try {
-            val source = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return jpegBytes
-            val newHeight = kotlin.math.max(1, kotlin.math.round(source.height / factor).toInt())
-            val scaled = Bitmap.createScaledBitmap(source, source.width, newHeight, true)
-            if (scaled !== source) source.recycle()
+            val options = BitmapFactory.Options().apply { inMutable = true }
+            val source = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, options) ?: return jpegBytes
+            val shaped =
+                if (factor > 1.01f) {
+                    val newHeight = kotlin.math.max(1, kotlin.math.round(source.height / factor).toInt())
+                    val scaled = Bitmap.createScaledBitmap(source, source.width, newHeight, true)
+                    if (scaled !== source) source.recycle()
+                    scaled
+                } else {
+                    source
+                }
+            val developed =
+                if (irid) {
+                    val mutable = if (shaped.isMutable) shaped else shaped.copy(Bitmap.Config.ARGB_8888, true).also { shaped.recycle() }
+                    applyIrid(mutable)
+                    mutable
+                } else {
+                    shaped
+                }
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            scaled.recycle()
-            Log.d(TAG, "Desqueezed ${factor}x to ${out.size()} bytes")
+            developed.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            developed.recycle()
+            Log.d(TAG, "Developed (squeeze=$factor, irid=$irid) to ${out.size()} bytes")
             out.toByteArray()
         } catch (e: OutOfMemoryError) {
-            Log.e(TAG, "Desqueeze ran out of memory, saving squeezed original", e)
+            Log.e(TAG, "Develop ran out of memory, saving the original", e)
             jpegBytes
         } catch (e: Exception) {
-            Log.e(TAG, "Desqueeze failed, saving squeezed original", e)
+            Log.e(TAG, "Develop failed, saving the original", e)
             jpegBytes
         }
+    }
+
+    private fun isSepia(): Boolean = colorStyle == ColorStyle.SEPIA && !bwMode && !monoFlavor
+
+    private fun isIrid(): Boolean = colorStyle == ColorStyle.IRID && !bwMode && !monoFlavor
+
+    /**
+     * Oil-on-water shimmer, the same math as the viewfinder shader: brightness plus slow
+     * diagonal waves pick a rainbow hue, applied as a luminance-preserving tint at
+     * [IRID_STRENGTH]. Row by row with lookup tables so a 12MP frame stays quick.
+     */
+    private fun applyIrid(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= 0 || h <= 0) return
+
+        val twoPi = (2.0 * Math.PI).toFloat()
+        val sinTable = FloatArray(1024) { kotlin.math.sin(it * twoPi / 1024f) }
+
+        fun fastSin(x: Float): Float {
+            val idx = ((x / twoPi) * 1024f).toInt()
+            return sinTable[((idx % 1024) + 1024) % 1024]
+        }
+
+        // 256-entry palette of luminance-normalized rainbow tints (r, g, b multipliers).
+        val palette = FloatArray(256 * 3)
+        for (i in 0 until 256) {
+            val t = i / 256f
+            val r = 0.5f + 0.5f * kotlin.math.cos(twoPi * (t + 0.0f))
+            val g = 0.5f + 0.5f * kotlin.math.cos(twoPi * (t + 0.33f))
+            val b = 0.5f + 0.5f * kotlin.math.cos(twoPi * (t + 0.67f))
+            val lum = kotlin.math.max(0.2126f * r + 0.7152f * g + 0.0722f * b, 0.05f)
+            palette[i * 3] = (1f + (r / lum - 1f) * IRID_DEPTH).coerceIn(0.6f, 1.6f)
+            palette[i * 3 + 1] = (1f + (g / lum - 1f) * IRID_DEPTH).coerceIn(0.6f, 1.6f)
+            palette[i * 3 + 2] = (1f + (b / lum - 1f) * IRID_DEPTH).coerceIn(0.6f, 1.6f)
+        }
+
+        // Image coordinates are sensor orientation (landscape); the shader runs on the portrait
+        // viewfinder, so the axes are swapped here to keep the waves running the same way.
+        // Shader term 1: sin(longAxis * 6.3 + 2 sin(shortAxis * 4.1)); term 2: sin(shortAxis * 5.7 + 1.7 sin(longAxis * 3.3)).
+        // Buffer x is the phone's long axis here (view y in the shader).
+        val colWaveA = FloatArray(w) { x -> x.toFloat() / w * 6.3f }
+        val colWaveB = FloatArray(w) { x -> 1.7f * fastSin(x.toFloat() / w * 3.3f) }
+        val strength = IRID_STRENGTH
+        val row = IntArray(w)
+
+        for (y in 0 until h) {
+            val ny = y.toFloat() / h
+            val rowWaveA = 2.0f * fastSin(ny * 4.1f)
+            val rowWaveB = ny * 5.7f
+            bitmap.getPixels(row, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                val p = row[x]
+                val r = (p shr 16) and 0xFF
+                val g = (p shr 8) and 0xFF
+                val b = p and 0xFF
+                val lum = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+                val phase =
+                    lum * 1.5f +
+                        0.25f * fastSin(colWaveA[x] + rowWaveA) +
+                        0.2f * fastSin(rowWaveB + colWaveB[x])
+                val frac = phase - kotlin.math.floor(phase)
+                val idx = (frac * 255f).toInt().coerceIn(0, 255) * 3
+                val nr = r + (kotlin.math.min(255f, r * palette[idx]) - r) * strength
+                val ng = g + (kotlin.math.min(255f, g * palette[idx + 1]) - g) * strength
+                val nb = b + (kotlin.math.min(255f, b * palette[idx + 2]) - b) * strength
+                row[x] = (0xFF shl 24) or (nr.toInt().coerceIn(0, 255) shl 16) or
+                    (ng.toInt().coerceIn(0, 255) shl 8) or nb.toInt().coerceIn(0, 255)
+            }
+            bitmap.setPixels(row, 0, w, 0, y, w, 1)
+        }
+    }
+
+    /** Sets the global look. BW keeps Zero's original grayscale path. */
+    fun setColorStyle(style: ColorStyle) {
+        colorStyle = style
+        bwMode = style == ColorStyle.BW
+        Log.d(TAG, "Color style set to: $style")
+        applyGrayscaleFilterToPreview()
     }
 
     // ===================
@@ -1984,8 +2129,66 @@ class CameraController(
     private fun applyGrayscaleFilterToPreview() {
         val tv = textureView ?: return
         val shouldApply = bwMode || monoFlavor
+        val style = colorStyle
 
         tv.post {
+            if (!shouldApply && style == ColorStyle.SEPIA && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val w = GrayscaleConverter.R_WEIGHT
+                val gW = GrayscaleConverter.G_WEIGHT
+                val bW = GrayscaleConverter.B_WEIGHT
+                val sepiaMatrix =
+                    android.graphics.ColorMatrix(
+                        floatArrayOf(
+                            w,
+                            gW,
+                            bW,
+                            0f,
+                            SEPIA_R_OFFSET,
+                            w,
+                            gW,
+                            bW,
+                            0f,
+                            SEPIA_G_OFFSET,
+                            w,
+                            gW,
+                            bW,
+                            0f,
+                            SEPIA_B_OFFSET,
+                            0f,
+                            0f,
+                            0f,
+                            1f,
+                            0f,
+                        ),
+                    )
+                tv.setRenderEffect(
+                    android.graphics.RenderEffect.createColorFilterEffect(
+                        android.graphics.ColorMatrixColorFilter(sepiaMatrix),
+                    ),
+                )
+                Log.d(TAG, "Applied sepia RenderEffect to preview")
+                return@post
+            }
+
+            if (!shouldApply && style == ColorStyle.IRID) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && tv.width > 0 && tv.height > 0) {
+                    try {
+                        val shader = android.graphics.RuntimeShader(IRID_SHADER)
+                        shader.setFloatUniform("size", tv.width.toFloat(), tv.height.toFloat())
+                        shader.setFloatUniform("strength", IRID_STRENGTH)
+                        tv.setRenderEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"))
+                        Log.d(TAG, "Applied IRID shader to preview")
+                    } catch (e: Exception) {
+                        // Shader trouble shouldn't take the viewfinder down; photos still get IRID.
+                        Log.e(TAG, "IRID preview shader failed", e)
+                        tv.setRenderEffect(null)
+                    }
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    tv.setRenderEffect(null)
+                }
+                return@post
+            }
+
             if (!shouldApply) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     tv.setRenderEffect(null)

@@ -64,6 +64,7 @@ import com.vandam.zero.BuildConfig
 import com.vandam.zero.CameraViewModel
 import com.vandam.zero.R
 import com.vandam.zero.camera.CameraController
+import com.vandam.zero.camera.ColorStyle
 import com.vandam.zero.lens.LensProfile
 import com.vandam.zero.lens.LensProfiles
 import com.vandam.zero.ui.components.Crosshair
@@ -181,7 +182,7 @@ private data class CameraUiState(
     val flashEnabled: Boolean,
     val previewEnabled: Boolean,
     val toastMessage: String?,
-    val colorMode: Boolean,
+    val colorStyle: ColorStyle,
     val isCapturing: Boolean,
     val isSaving: Boolean,
     val capturedImageBitmap: android.graphics.Bitmap?,
@@ -232,7 +233,7 @@ private fun rememberCameraUiState(viewModel: CameraViewModel): CameraUiState {
     val flashEnabled by viewModel.flashEnabled.collectAsState()
     val previewEnabled by viewModel.previewEnabled.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
-    val colorMode by viewModel.colorMode.collectAsState()
+    val colorStyle by viewModel.colorStyle.collectAsState()
     val isCapturing by viewModel.isCapturing.collectAsState()
     val isSaving by viewModel.isSaving.collectAsState()
     val capturedImageBitmap by viewModel.capturedImageBitmap.collectAsState()
@@ -267,7 +268,7 @@ private fun rememberCameraUiState(viewModel: CameraViewModel): CameraUiState {
         flashEnabled = flashEnabled,
         previewEnabled = previewEnabled,
         toastMessage = toastMessage,
-        colorMode = colorMode,
+        colorStyle = colorStyle,
         isCapturing = isCapturing,
         isSaving = isSaving,
         capturedImageBitmap = capturedImageBitmap,
@@ -498,14 +499,7 @@ private fun SettingsButtons(
         )
 
         ToolbarTextButton(
-            text =
-                if (uiState.isRawMode) {
-                    "RGB"
-                } else if (uiState.colorMode) {
-                    "BW"
-                } else {
-                    "RGB"
-                },
+            text = if (uiState.isRawMode) "RGB" else uiState.colorStyle.label,
             color = uiState.textColor,
             enabled = !uiState.isBusy,
             alpha = if (uiState.isRawMode) 0.3f else 1f,
@@ -997,7 +991,7 @@ private fun StatusPanel(
                         uiState.calibrating -> LensProfiles.formatDistance(uiState.calibrationDiopters)
                         uiState.isMetering -> "METERING"
                         uiState.isCapturing -> "HOLD"
-                        uiState.isSaving && uiState.profile.isAnamorphic -> "DEVELOPING"
+                        uiState.isSaving && !uiState.isRawMode && (uiState.profile.isAnamorphic || uiState.colorStyle == ColorStyle.IRID) -> "DEVELOPING"
                         uiState.isSaving -> "SAVING"
                         else -> "READY"
                     },

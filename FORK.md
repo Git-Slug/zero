@@ -1,6 +1,6 @@
-# Zero Lens
+# Glimpse
 
-A personal fork of [Zero](https://github.com/vandamd/zero) by Vandam Dinh (MIT license, kept as-is), tuned for the Light Phone III with Moment M-Series lenses. Installs next to the original Zero as **Zero Lens** (`com.vandam.zero.lens`) and saves into the same `Pictures/Zero` folder.
+A personal fork of [Zero](https://github.com/vandamd/zero) by Vandam Dinh (MIT license, kept as-is), tuned for the Light Phone III with Moment M-Series lenses. Installs next to the original Zero as **Glimpse** (`com.vandam.zero.lens`) and saves into the same `Pictures/Zero` folder.
 
 ## What's new
 
@@ -20,6 +20,13 @@ A personal fork of [Zero](https://github.com/vandamd/zero) by Vandam Dinh (MIT l
 - File names get a lens tag: `ZERO_20261201_120000_TELE58.jpg`.
 - DNGs can't take lens tags after the fact, so the lens goes in the DNG description plus the file name.
 - **CPL** toggle in the right panel adds ` + PolarPro CPL` to the lens tag and `_CPL` to the file name.
+
+**Color looks** (tap the RGB/BW button to cycle, global across lenses)
+- **RGB**: Zero's minimal-processing color.
+- **BW**: Zero's original grayscale.
+- **SEPIA**: warm-toned black and white. Free speed-wise: it's done on the raw luma/chroma data.
+- **IRID**: a soft pearly, oil-on-water shimmer. Applied on save (status reads DEVELOPING). The viewfinder shows it live on Android 13+.
+- RAW always saves untouched.
 
 **Anamorphic**
 - The viewfinder shows the desqueezed picture with letterbox bars.
