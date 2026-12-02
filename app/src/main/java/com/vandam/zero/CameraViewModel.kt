@@ -6,15 +6,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.net.Uri
-import android.os.Build
 import android.util.Log
 import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.TextureView
-import android.view.WindowManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vandam.zero.camera.CameraController
+import com.vandam.zero.lens.LensProfile
+import com.vandam.zero.lens.LensProfiles
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -119,6 +121,39 @@ class CameraViewModel : ViewModel() {
     private val _lastBenchmark = MutableStateFlow<Pair<Long, Long>?>(null)
     val lastBenchmark: StateFlow<Pair<Long, Long>?> = _lastBenchmark
 
+    // ---- Camera readiness ----
+    private val _cameraReady = MutableStateFlow(false)
+    val cameraReady: StateFlow<Boolean> = _cameraReady
+
+    // ---- Lens profiles ----
+    private val _profiles = MutableStateFlow(LensProfiles.defaults)
+    val profiles: StateFlow<List<LensProfile>> = _profiles
+
+    private val _activeProfileIndex = MutableStateFlow(0)
+    val activeProfileIndex: StateFlow<Int> = _activeProfileIndex
+
+    /** Big name shown briefly in the middle of the viewfinder after switching. */
+    private val _profileBanner = MutableStateFlow<String?>(null)
+    val profileBanner: StateFlow<String?> = _profileBanner
+
+    private val _cplEnabled = MutableStateFlow(false)
+    val cplEnabled: StateFlow<Boolean> = _cplEnabled
+
+    // ---- Calibration ----
+    private val _calibrating = MutableStateFlow(false)
+    val calibrating: StateFlow<Boolean> = _calibrating
+
+    private val _calibrationDiopters = MutableStateFlow(LensProfiles.DEFAULT_DIOPTERS)
+    val calibrationDiopters: StateFlow<Float> = _calibrationDiopters
+
+    private val _minFocusDiopters = MutableStateFlow(10f)
+    val minFocusDiopters: StateFlow<Float> = _minFocusDiopters
+
+    private var resumeJob: Job? = null
+    private var captureWatchdogJob: Job? = null
+    private var boundController: CameraController? = null
+    private var boundTextureView: TextureView? = null
+
     private var appContext: Context? = null
 
     private var screenWidth: Float = 0f
@@ -129,13 +164,24 @@ class CameraViewModel : ViewModel() {
     private var priorFlash: Boolean = false
 
     private var orientationEventListener: OrientationEventListener? = null
-    private var currentRotation: Int = Surface.ROTATION_0
+
+    // Zero's UI is drawn sideways for holding the phone in landscape with its right edge up
+    // (OrientationEventListener reports 270, which maps to ROTATION_90). That is the default
+    // until the tilt sensor says otherwise, instead of the always-portrait display rotation.
+    private var currentRotation: Int = DEFAULT_ROTATION
     private var lastOrientationDegrees: Int = 0
 
     companion object {
         private const val TAG = "CameraViewModel"
         private const val ORIENTATION_HYSTERESIS_DEGREES = 10
+        private const val DEFAULT_ROTATION = Surface.ROTATION_90
+        private const val RESUME_SETTLE_MS = 150L
+        private const val CAPTURE_WATCHDOG_MS = 6000L
+        private const val CALIBRATION_ZOOM = 3f
     }
+
+    val activeProfile: LensProfile
+        get() = _profiles.value.getOrElse(_activeProfileIndex.value) { _profiles.value.first() }
 
     enum class ExposureMode {
         AUTO,
@@ -233,6 +279,10 @@ class CameraViewModel : ViewModel() {
 
     fun toggleFlash() {
         if (_isFastMode.value) return
+        if (!activeProfile.allowFlash) {
+            _toastMessage.value = "NO FLASH"
+            return
+        }
 
         _flashEnabled.value = !_flashEnabled.value
         cameraController?.setFlashEnabled(_flashEnabled.value)
@@ -432,6 +482,10 @@ class CameraViewModel : ViewModel() {
             _oisEnabled.value = p.getBoolean("ois_enabled", true)
             _uiHidden.value = p.getBoolean("ui_hidden", false)
             _cameraHidden.value = p.getBoolean("camera_hidden", false)
+            _profiles.value = LensProfiles.fromJson(p.getString("lens_profiles", null)) ?: LensProfiles.defaults
+            _activeProfileIndex.value = p.getInt("active_profile", 0).coerceIn(0, _profiles.value.size - 1)
+            _cplEnabled.value = p.getBoolean("cpl_enabled", false)
+            currentRotation = p.getInt("last_rotation", DEFAULT_ROTATION)
             if (_uiHidden.value) {
                 _toastMessage.value = "UI OFF"
             }
@@ -458,6 +512,9 @@ class CameraViewModel : ViewModel() {
             putBoolean("ois_enabled", _oisEnabled.value)
             putBoolean("ui_hidden", _uiHidden.value)
             putBoolean("camera_hidden", _cameraHidden.value)
+            putString("lens_profiles", LensProfiles.toJson(_profiles.value))
+            putInt("active_profile", _activeProfileIndex.value)
+            putBoolean("cpl_enabled", _cplEnabled.value)
             apply()
         }
     }
@@ -478,7 +535,17 @@ class CameraViewModel : ViewModel() {
             cameraController = CameraController(context)
         }
 
+        // Binding twice to the same controller and view would open the camera twice.
+        if (boundController === cameraController && boundTextureView === textureView) {
+            Log.d(TAG, "bindCamera: already bound, skipping")
+            return
+        }
+        boundController = cameraController
+        boundTextureView = textureView
+
         setupOrientationListener(context)
+
+        cameraController?.onReadyChanged = { ready -> _cameraReady.value = ready }
 
         if (_isFastMode.value) {
             _outputFormat.value = CameraController.OUTPUT_FORMAT_JPEG
@@ -495,6 +562,7 @@ class CameraViewModel : ViewModel() {
         cameraController?.setBwMode(_bwMode.value)
         cameraController?.setFastMode(_isFastMode.value)
         cameraController?.setOisEnabled(_oisEnabled.value)
+        applyProfileToController()
 
         cameraController?.bindCamera(
             textureView,
@@ -513,6 +581,7 @@ class CameraViewModel : ViewModel() {
                 _availableFormats.value = orderedFormats
             },
             onCameraReady = {
+                cameraController?.getMinFocusDiopters()?.let { _minFocusDiopters.value = it }
                 cameraController?.getIsoRange()?.let { sensorRange ->
                     nativeIsoRange = sensorRange
                     updateIsoRangeForFormat()
@@ -531,24 +600,17 @@ class CameraViewModel : ViewModel() {
     private fun setupOrientationListener(context: Context) {
         orientationEventListener?.disable()
 
-        val initialRotation =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching { context.display?.rotation }.getOrNull()
-            } else {
-                @Suppress("DEPRECATION")
-                (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
-            }
-
-        initialRotation?.let { rotation ->
-            currentRotation = rotation
-            cameraController?.setRotation(rotation)
-            Log.d(TAG, "Rotation initialized to: $rotation")
-        }
+        // The activity is portrait-locked, so the display always reports portrait. Starting from
+        // that is what saved sideways photos right after opening. Start from the last known
+        // physical orientation instead (landscape by default) and let the tilt sensor correct it.
+        cameraController?.setRotation(currentRotation)
+        Log.d(TAG, "Rotation initialized to: $currentRotation")
 
         orientationEventListener =
             object : OrientationEventListener(context) {
                 override fun onOrientationChanged(orientation: Int) {
                     if (orientation == ORIENTATION_UNKNOWN) {
+                        // Phone is flat (aiming straight down or up): keep the last known angle.
                         return
                     }
 
@@ -559,6 +621,7 @@ class CameraViewModel : ViewModel() {
                     if (rotation != currentRotation) {
                         currentRotation = rotation
                         cameraController?.setRotation(rotation)
+                        prefs?.edit()?.putInt("last_rotation", rotation)?.apply()
                         Log.d(TAG, "Rotation updated to: $rotation (orientation: $orientation°)")
                     }
                 }
@@ -659,6 +722,7 @@ class CameraViewModel : ViewModel() {
                 cameraController?.setOutputFormat(newOption)
             }
         }
+        applyProfileToController()
         saveSettings()
     }
 
@@ -700,8 +764,16 @@ class CameraViewModel : ViewModel() {
             return
         }
 
+        if (!controller.isReady()) {
+            // Don't pretend to shoot into a dead camera. Kick a reopen and tell the user.
+            _toastMessage.value = "NOT READY"
+            controller.ensureOpen()
+            return
+        }
+
         lastFocusTimestamp = System.currentTimeMillis()
         _isCapturing.value = true
+        startCaptureWatchdog()
 
         if (_isFastMode.value) {
             controller.takePhoto(
@@ -717,7 +789,7 @@ class CameraViewModel : ViewModel() {
                     }
                     _isSaving.value = false
                 },
-                onComplete = { _ -> },
+                onComplete = { uri -> if (uri == null) onCaptureFailed() },
                 onBenchmark = { shutterMs, saveMs ->
                     _lastBenchmark.value = Pair(shutterMs, saveMs)
                 },
@@ -742,6 +814,10 @@ class CameraViewModel : ViewModel() {
                     }
                 },
                 onComplete = { uri ->
+                    if (uri == null) {
+                        onCaptureFailed()
+                        return@takePhoto
+                    }
                     if (_outputFormat.value == CameraController.OUTPUT_FORMAT_RAW) {
                         if (uri != null && _previewEnabled.value && _capturedImageBitmap.value == null) {
                             val thumbnail = extractDngThumbnail(uri)
@@ -762,6 +838,7 @@ class CameraViewModel : ViewModel() {
 
     fun onFocusButtonPress() {
         if (_isFastMode.value) return
+        if (isFocusLocked()) return
         if (_isMetering.value) return
 
         _isFocusButtonHeld.value = true
@@ -800,6 +877,7 @@ class CameraViewModel : ViewModel() {
         height: Float,
     ) {
         if (_isFastMode.value) return
+        if (isFocusLocked()) return
         if (_isMetering.value) return
         lastFocusPoint = Pair(x, y)
         lastFocusTimestamp = System.currentTimeMillis()
@@ -832,27 +910,167 @@ class CameraViewModel : ViewModel() {
             cameraController?.setOutputFormat(priorFormat)
         }
 
+        applyProfileToController()
         saveSettings()
     }
 
     fun hasPendingCaptures(): Boolean = cameraController?.hasPendingCaptures() ?: false
 
     fun onPause() {
+        resumeJob?.cancel()
+        resumeJob = null
+        if (_calibrating.value) endCalibration()
         orientationEventListener?.disable()
+        _cameraReady.value = false
         cameraController?.shutdown()
         cameraController = null
+        boundController = null
+        boundTextureView = null
     }
 
+    /**
+     * Waking from the lock screen often fires resume, pause, resume in quick succession.
+     * Waiting a beat before opening the camera means a bounce cancels cleanly instead of
+     * shutting the camera down halfway through opening.
+     */
     fun onResume(textureView: TextureView?) {
-        val context = appContext ?: return
         val tv = textureView ?: return
+        resumeJob?.cancel()
+        resumeJob =
+            viewModelScope.launch {
+                delay(RESUME_SETTLE_MS)
+                val context = appContext ?: return@launch
+                if (cameraController == null) {
+                    cameraController = CameraController(context)
+                }
+                bindCamera(tv)
+            }
+    }
 
-        if (cameraController == null) {
-            cameraController = CameraController(context)
+    private fun startCaptureWatchdog() {
+        captureWatchdogJob?.cancel()
+        captureWatchdogJob =
+            viewModelScope.launch {
+                delay(CAPTURE_WATCHDOG_MS)
+                if (_isCapturing.value) {
+                    Log.w(TAG, "Capture watchdog: shutter never fired, resetting")
+                    onCaptureFailed()
+                }
+            }
+    }
+
+    private fun onCaptureFailed() {
+        captureWatchdogJob?.cancel()
+        _isCapturing.value = false
+        _isSaving.value = false
+        _toastMessage.value = "RETRY"
+        cameraController?.ensureOpen()
+    }
+
+    // ===================
+    // LENS PROFILES
+    // ===================
+
+    private fun isFocusLocked(): Boolean = _calibrating.value || activeProfile.fixedFocus
+
+    private fun applyProfileToController() {
+        val controller = cameraController ?: return
+        val p = activeProfile
+        val cpl = _cplEnabled.value
+        controller.setLensProfile(
+            fixedDiopters = if (p.fixedFocus) p.focusDiopters else null,
+            squeezeFactor = p.squeeze,
+            make = p.lensMake,
+            model = p.lensModel?.let { if (cpl) it + LensProfiles.CPL_MODEL_SUFFIX else it },
+            tag = if (cpl) p.fileTag + LensProfiles.CPL_FILE_SUFFIX else p.fileTag,
+        )
+        // Moment lenses cover the LED, so flash is only allowed where the profile says so.
+        controller.setFlashEnabled(p.allowFlash && _flashEnabled.value && !_isFastMode.value)
+        if (p.fixedFocus) hideCrosshair()
+    }
+
+    fun nextProfile() = selectProfile(_activeProfileIndex.value + 1)
+
+    fun previousProfile() = selectProfile(_activeProfileIndex.value - 1)
+
+    private fun selectProfile(index: Int) {
+        if (_calibrating.value || _isCapturing.value || _isSaving.value) return
+        val count = _profiles.value.size
+        if (count == 0) return
+        val wrapped = ((index % count) + count) % count
+        _activeProfileIndex.value = wrapped
+        _profileBanner.value = activeProfile.name
+        applyProfileToController()
+        saveSettings()
+    }
+
+    fun clearProfileBanner() {
+        _profileBanner.value = null
+    }
+
+    fun toggleCpl() {
+        _cplEnabled.value = !_cplEnabled.value
+        _toastMessage.value = if (_cplEnabled.value) "CPL ON" else "CPL OFF"
+        applyProfileToController()
+        saveSettings()
+    }
+
+    // ===================
+    // CALIBRATION
+    // ===================
+
+    fun startCalibration() {
+        if (_isCapturing.value || _isSaving.value) return
+        val controller = cameraController ?: return
+        closeAllPanels()
+        hideCrosshair()
+        _calibrationDiopters.value = activeProfile.focusDiopters.coerceIn(0f, _minFocusDiopters.value)
+        _calibrating.value = true
+        controller.setFocusDistance(_calibrationDiopters.value)
+        controller.setPreviewZoom(CALIBRATION_ZOOM)
+    }
+
+    fun setCalibrationDiopters(diopters: Float) {
+        if (!_calibrating.value) return
+        val clamped = diopters.coerceIn(0f, _minFocusDiopters.value)
+        _calibrationDiopters.value = clamped
+        cameraController?.setFocusDistance(clamped)
+    }
+
+    /** Saves the current lens position to the active profile (makes it fixed focus). */
+    fun saveCalibration() {
+        if (!_calibrating.value) return
+        updateActiveProfile {
+            it.copy(fixedFocus = true, focusDiopters = _calibrationDiopters.value, calibrated = true)
         }
+        _toastMessage.value = "SAVED"
+        endCalibration()
+    }
 
-        setupOrientationListener(context)
-        bindCamera(tv)
+    /** Switches the active profile back to autofocus (handy for macro). */
+    fun setActiveProfileAutofocus() {
+        if (!_calibrating.value) return
+        updateActiveProfile { it.copy(fixedFocus = false) }
+        _toastMessage.value = "AUTOFOCUS"
+        endCalibration()
+    }
+
+    fun cancelCalibration() {
+        if (!_calibrating.value) return
+        endCalibration()
+    }
+
+    private fun endCalibration() {
+        _calibrating.value = false
+        cameraController?.setPreviewZoom(1f)
+        applyProfileToController()
+    }
+
+    private fun updateActiveProfile(transform: (LensProfile) -> LensProfile) {
+        val index = _activeProfileIndex.value
+        _profiles.value =
+            _profiles.value.mapIndexed { i, profile -> if (i == index) transform(profile) else profile }
+        saveSettings()
     }
 
     override fun onCleared() {

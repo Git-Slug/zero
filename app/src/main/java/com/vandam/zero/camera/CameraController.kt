@@ -46,6 +46,10 @@ class CameraController(
         private const val THUMBNAIL_MAX_DIMENSION = 256
         private const val JPEG_QUALITY = 95
 
+        private const val MAX_REOPEN_ATTEMPTS = 5
+        private const val REOPEN_BASE_DELAY_MS = 400L
+        private const val DEFAULT_MIN_FOCUS_DIOPTERS = 10f
+
         const val OUTPUT_FORMAT_JPEG = 0
         const val OUTPUT_FORMAT_RAW = 2
     }
@@ -119,6 +123,25 @@ class CameraController(
     private var onCameraReadyCallback: (() -> Unit)? = null
     private var onFormatsAvailableCallback: ((List<Int>) -> Unit)? = null
 
+    /** Called on the main thread whenever the camera becomes usable (true) or unusable (false). */
+    var onReadyChanged: ((Boolean) -> Unit)? = null
+
+    private val mainHandler = Handler(android.os.Looper.getMainLooper())
+
+    @Volatile private var isShutDown = false
+
+    @Volatile private var isOpening = false
+    private var reopenAttempts = 0
+
+    // Lens profile state
+    private var fixedFocusDiopters: Float? = null
+    private var minFocusDiopters: Float = DEFAULT_MIN_FOCUS_DIOPTERS
+    private var squeeze: Float = 1f
+    private var lensMake: String? = null
+    private var lensModel: String? = null
+    private var fileTag: String? = null
+    private var previewZoom: Float = 1f
+
     private val identityTonemapCurve =
         TonemapCurve(
             floatArrayOf(0f, 0f, 1f, 1f),
@@ -146,7 +169,14 @@ class CameraController(
                 height: Int,
             ) {
                 Log.d(TAG, "Surface texture available: ${width}x$height")
-                openCamera()
+                if (isShutDown) return
+                if (cameraDevice != null) {
+                    // Camera survived but the old preview surface is gone: rebuild the session.
+                    createCaptureSession()
+                } else {
+                    openCamera()
+                }
+                applyPreviewTransform()
             }
 
             override fun onSurfaceTextureSizeChanged(
@@ -155,10 +185,18 @@ class CameraController(
                 height: Int,
             ) {
                 Log.d(TAG, "Surface texture size changed: ${width}x$height")
+                applyPreviewTransform()
             }
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                 Log.d(TAG, "Surface texture destroyed")
+                try {
+                    captureSession?.close()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error closing session on surface loss", e)
+                }
+                captureSession = null
+                notifyReady(false)
                 return true
             }
 
@@ -180,11 +218,59 @@ class CameraController(
         this.onCameraReadyCallback = onCameraReady
         this.onFormatsAvailableCallback = onFormatsAvailable
 
+        // Always take over the listener. A previous (shut down) controller may still own it,
+        // and letting it reopen the camera would steal the device from this one.
+        textureView.surfaceTextureListener = surfaceTextureListener
+
         if (textureView.isAvailable) {
             openCamera()
-        } else {
-            textureView.surfaceTextureListener = surfaceTextureListener
+            applyPreviewTransform()
         }
+    }
+
+    /** True when a photo can be taken right now. */
+    fun isReady(): Boolean = !isShutDown && cameraDevice != null && captureSession != null
+
+    /** Reopens the camera if it was lost (e.g. after a disconnect), resetting the retry budget. */
+    fun ensureOpen() {
+        if (isShutDown) return
+        reopenAttempts = 0
+        val tv = textureView ?: return
+        if (!tv.isAvailable) return
+        if (cameraDevice == null) {
+            openCamera()
+        } else if (captureSession == null) {
+            createCaptureSession()
+        }
+    }
+
+    private fun notifyReady(ready: Boolean) {
+        mainHandler.post { onReadyChanged?.invoke(ready && !isShutDown) }
+    }
+
+    private fun scheduleReopen() {
+        if (isShutDown) return
+        if (reopenAttempts >= MAX_REOPEN_ATTEMPTS) {
+            Log.e(TAG, "Giving up reopening camera after $reopenAttempts attempts")
+            return
+        }
+        reopenAttempts++
+        val delayMs = REOPEN_BASE_DELAY_MS * reopenAttempts
+        Log.w(TAG, "Scheduling camera reopen #$reopenAttempts in ${delayMs}ms")
+        mainHandler.postDelayed({
+            if (!isShutDown && cameraDevice == null && textureView?.isAvailable == true) {
+                openCamera()
+            }
+        }, delayMs)
+    }
+
+    private fun closeImageReaders() {
+        rawImageReader?.close()
+        rawImageReader = null
+        thumbnailImageReader?.close()
+        thumbnailImageReader = null
+        zslImageReader?.close()
+        zslImageReader = null
     }
 
     private fun startBackgroundThread() {
@@ -207,6 +293,16 @@ class CameraController(
 
     @Suppress("MissingPermission")
     private fun openCamera() {
+        if (isShutDown) {
+            Log.w(TAG, "openCamera ignored: controller is shut down")
+            return
+        }
+        if (isOpening || cameraDevice != null) {
+            Log.d(TAG, "openCamera ignored: already open or opening")
+            return
+        }
+        isOpening = true
+
         startBackgroundThread()
 
         val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -219,6 +315,7 @@ class CameraController(
 
         if (cameraId == null) {
             Log.e(TAG, "No back camera found")
+            isOpening = false
             return
         }
 
@@ -237,6 +334,10 @@ class CameraController(
         maxAfRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
         maxAeRegions = chars.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
 
+        val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        minFocusDiopters = if (minFocus > 0f) minFocus else DEFAULT_MIN_FOCUS_DIOPTERS
+        Log.d(TAG, "Minimum focus distance: $minFocusDiopters diopters")
+
         Log.d(TAG, "Camera capabilities - ISO: $isoRange, Exposure: $exposureTimeRange")
         Log.d(TAG, "AF regions: $maxAfRegions, AE regions: $maxAeRegions, Sensor orientation: $sensorOrientation")
 
@@ -253,10 +354,14 @@ class CameraController(
         }
         onFormatsAvailableCallback?.invoke(formats)
 
+        closeImageReaders()
         setupImageReaders(chars, map)
 
         if (!cameraOpenCloseLock.tryAcquire(CAMERA_OPEN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-            throw RuntimeException("Timeout waiting to open camera")
+            Log.e(TAG, "Timeout waiting to open camera")
+            isOpening = false
+            scheduleReopen()
+            return
         }
 
         try {
@@ -264,6 +369,8 @@ class CameraController(
         } catch (e: Exception) {
             Log.e(TAG, "Error opening camera", e)
             cameraOpenCloseLock.release()
+            isOpening = false
+            scheduleReopen()
         }
     }
 
@@ -395,24 +502,46 @@ class CameraController(
         object : CameraDevice.StateCallback() {
             override fun onOpened(camera: CameraDevice) {
                 cameraOpenCloseLock.release()
+                isOpening = false
+                if (isShutDown) {
+                    Log.w(TAG, "Camera opened after shutdown, closing it")
+                    camera.close()
+                    return
+                }
+                reopenAttempts = 0
                 cameraDevice = camera
                 createCaptureSession()
             }
 
             override fun onDisconnected(camera: CameraDevice) {
-                cameraOpenCloseLock.release()
+                // Note: the semaphore is only held while opening; onOpened already released it
+                // unless the disconnect happened mid-open.
+                if (isOpening) cameraOpenCloseLock.release()
+                isOpening = false
                 camera.close()
-                cameraDevice = null
+                if (cameraDevice === camera || cameraDevice == null) {
+                    cameraDevice = null
+                    captureSession = null
+                }
+                Log.w(TAG, "Camera disconnected")
+                notifyReady(false)
+                scheduleReopen()
             }
 
             override fun onError(
                 camera: CameraDevice,
                 error: Int,
             ) {
-                cameraOpenCloseLock.release()
+                if (isOpening) cameraOpenCloseLock.release()
+                isOpening = false
                 camera.close()
-                cameraDevice = null
+                if (cameraDevice === camera || cameraDevice == null) {
+                    cameraDevice = null
+                    captureSession = null
+                }
                 Log.e(TAG, "Camera error: $error")
+                notifyReady(false)
+                scheduleReopen()
             }
         }
 
@@ -422,6 +551,7 @@ class CameraController(
         val preview = previewSize ?: return
 
         texture.setDefaultBufferSize(preview.width, preview.height)
+        previewSurface?.release()
         previewSurface = Surface(texture)
 
         val surfaces = mutableListOf<Surface>()
@@ -440,7 +570,10 @@ class CameraController(
             val stateCallback =
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(session: CameraCaptureSession) {
-                        if (cameraDevice == null) return
+                        if (cameraDevice == null || isShutDown) {
+                            session.close()
+                            return
+                        }
                         captureSession = session
                         startPreview()
 
@@ -449,10 +582,12 @@ class CameraController(
                         coroutineScope.launch(Dispatchers.Main) {
                             onCameraReadyCallback?.invoke()
                         }
+                        notifyReady(true)
                     }
 
                     override fun onConfigureFailed(session: CameraCaptureSession) {
                         Log.e(TAG, "Capture session configuration failed")
+                        notifyReady(false)
                         postToast("Camera configuration failed")
                     }
                 }
@@ -511,7 +646,12 @@ class CameraController(
      * Applies common capture settings based on current mode.
      */
     private fun applyCommonSettings(builder: CaptureRequest.Builder) {
-        if (fastMode) {
+        val fixed = fixedFocusDiopters
+        if (fixed != null) {
+            // Lens profile with a calibrated (or default) fixed focus: no hunting, ever.
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, fixed.coerceIn(0f, minFocusDiopters))
+        } else if (fastMode) {
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
             builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, HYPERFOCAL_DIOPTERS)
         } else {
@@ -871,7 +1011,8 @@ class CameraController(
 
         synchronized(zslLock) {
             image = latestZslImage
-            imageRotation = latestZslRotation
+            // Use the rotation at the moment the shutter was pressed, not when the frame was buffered.
+            imageRotation = capturedRotation
             latestZslImage = null
         }
 
@@ -880,10 +1021,9 @@ class CameraController(
             coroutineScope.launch(Dispatchers.IO) {
                 delay(100)
                 var retryImage: Image? = null
-                var retryRotation: Int = currentRotation
+                val retryRotation: Int = capturedRotation
                 synchronized(zslLock) {
                     retryImage = latestZslImage
-                    retryRotation = latestZslRotation
                     latestZslImage = null
                 }
                 if (retryImage != null) {
@@ -930,14 +1070,15 @@ class CameraController(
                 return@launch
             }
 
-            val previewBitmap = extractPreviewBitmap(bytes)
+            val finalBytes = desqueezeIfNeeded(bytes)
+            val previewBitmap = extractPreviewBitmap(finalBytes)
 
             withContext(Dispatchers.Main) {
                 onPreviewReadyCallback?.invoke(previewBitmap)
             }
 
             val saveStart = System.currentTimeMillis()
-            val uri = saveJpegToStorage(bytes, writeExifOrientation = true)
+            val uri = saveJpegToStorage(finalBytes, writeExifOrientation = true)
             val saveTime = System.currentTimeMillis() - saveStart
 
             val totalLatency = System.currentTimeMillis() - captureStartTimestamp
@@ -974,14 +1115,15 @@ class CameraController(
                 return@launch
             }
 
-            val previewBitmap = extractPreviewBitmap(bytes)
+            val finalBytes = desqueezeIfNeeded(bytes)
+            val previewBitmap = extractPreviewBitmap(finalBytes)
 
             withContext(Dispatchers.Main) {
                 onPreviewReadyCallback?.invoke(previewBitmap)
             }
 
             val saveStart = System.currentTimeMillis()
-            val uri = saveJpegToStorage(bytes, writeExifOrientation = true)
+            val uri = saveJpegToStorage(finalBytes, writeExifOrientation = true)
             val saveTime = System.currentTimeMillis() - saveStart
 
             val saveCompleteTime = System.currentTimeMillis()
@@ -1309,7 +1451,7 @@ class CameraController(
     ): Uri? {
         val name =
             SimpleDateFormat(FILENAME_FORMAT, Locale.US)
-                .format(System.currentTimeMillis()) + ".jpg"
+                .format(System.currentTimeMillis()) + fileTagSuffix() + ".jpg"
 
         val contentValues =
             ContentValues().apply {
@@ -1334,11 +1476,14 @@ class CameraController(
             if (writeExifOrientation) {
                 try {
                     context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                        val exif = android.media.ExifInterface(pfd.fileDescriptor)
+                        // AndroidX ExifInterface: the platform one has no public lens tags.
+                        val exif = androidx.exifinterface.media.ExifInterface(pfd.fileDescriptor)
                         exif.setAttribute(
-                            android.media.ExifInterface.TAG_ORIENTATION,
+                            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
                             getExifOrientation().toString(),
                         )
+                        lensMake?.let { exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_LENS_MAKE, it) }
+                        lensModel?.let { exif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_LENS_MODEL, it) }
                         exif.saveAttributes()
                     }
                 } catch (e: Exception) {
@@ -1359,7 +1504,7 @@ class CameraController(
 
         val name =
             SimpleDateFormat(FILENAME_FORMAT, Locale.US)
-                .format(System.currentTimeMillis()) + ".dng"
+                .format(System.currentTimeMillis()) + fileTagSuffix() + ".dng"
 
         val contentValues =
             ContentValues().apply {
@@ -1383,6 +1528,8 @@ class CameraController(
                     val exifOrientation = getExifOrientation()
                     Log.d(TAG, "DNG orientation: exifOrientation=$exifOrientation")
                     dngCreator.setOrientation(exifOrientation)
+                    // DNGs can't take LensModel afterwards, so record the lens in the description.
+                    lensModel?.let { dngCreator.setDescription(it) }
 
                     if (previewBitmap != null) {
                         val thumbnailBitmap = scaleBitmapForThumbnail(previewBitmap)
@@ -1426,6 +1573,92 @@ class CameraController(
         val newHeight = (bitmap.height * scale).toInt()
 
         return Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+    }
+
+    private fun fileTagSuffix(): String = fileTag?.takeIf { it.isNotBlank() }?.let { "_$it" } ?: ""
+
+    /**
+     * Anamorphic desqueeze. The lens squeezes along the phone's long axis, which is the
+     * buffer's width, so we shrink the buffer's height by the squeeze factor (no upscaling).
+     * 4000x3000 at 1.33x becomes 4000x2256, about 16:9. The EXIF orientation still applies.
+     */
+    private fun desqueezeIfNeeded(jpegBytes: ByteArray): ByteArray {
+        val factor = squeeze
+        if (factor <= 1.01f) return jpegBytes
+        return try {
+            val source = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return jpegBytes
+            val newHeight = kotlin.math.max(1, kotlin.math.round(source.height / factor).toInt())
+            val scaled = Bitmap.createScaledBitmap(source, source.width, newHeight, true)
+            if (scaled !== source) source.recycle()
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            scaled.recycle()
+            Log.d(TAG, "Desqueezed ${factor}x to ${out.size()} bytes")
+            out.toByteArray()
+        } catch (e: OutOfMemoryError) {
+            Log.e(TAG, "Desqueeze ran out of memory, saving squeezed original", e)
+            jpegBytes
+        } catch (e: Exception) {
+            Log.e(TAG, "Desqueeze failed, saving squeezed original", e)
+            jpegBytes
+        }
+    }
+
+    // ===================
+    // LENS PROFILES
+    // ===================
+
+    /**
+     * Applies a lens profile.
+     *
+     * @param fixedDiopters Lens position to lock to, or null to use normal autofocus.
+     */
+    fun setLensProfile(
+        fixedDiopters: Float?,
+        squeezeFactor: Float,
+        make: String?,
+        model: String?,
+        tag: String?,
+    ) {
+        fixedFocusDiopters = fixedDiopters
+        squeeze = if (squeezeFactor > 0f) squeezeFactor else 1f
+        lensMake = make
+        lensModel = model
+        fileTag = tag
+        Log.d(TAG, "Lens profile: model=$model, fixed=$fixedDiopters, squeeze=$squeeze")
+        updatePreview()
+        applyPreviewTransform()
+    }
+
+    /** Live focus change used by calibration. Locks autofocus off. */
+    fun setFocusDistance(diopters: Float) {
+        fixedFocusDiopters = diopters.coerceIn(0f, minFocusDiopters)
+        updatePreview()
+    }
+
+    fun getMinFocusDiopters(): Float = minFocusDiopters
+
+    fun isFocusLocked(): Boolean = fixedFocusDiopters != null || fastMode
+
+    /** Magnifies the viewfinder only (used for judging focus while calibrating). */
+    fun setPreviewZoom(zoom: Float) {
+        previewZoom = zoom.coerceIn(1f, 8f)
+        applyPreviewTransform()
+    }
+
+    /**
+     * Viewfinder transform: desqueezes anamorphic profiles (compress the phone's short axis,
+     * which is the view's width in this portrait-locked activity) and applies calibration zoom.
+     */
+    private fun applyPreviewTransform() {
+        val tv = textureView ?: return
+        val sx = previewZoom / squeeze
+        val sy = previewZoom
+        tv.post {
+            val matrix = Matrix()
+            matrix.setScale(sx, sy, tv.width / 2f, tv.height / 2f)
+            tv.setTransform(matrix)
+        }
     }
 
     private fun getJpegOrientation(): Int {
@@ -1583,8 +1816,8 @@ class CameraController(
         width: Float,
         height: Float,
     ) {
-        if (fastMode) {
-            Log.d(TAG, "Tap to focus ignored in hyperfocal mode")
+        if (isFocusLocked()) {
+            Log.d(TAG, "Tap to focus ignored: focus is locked")
             return
         }
 
@@ -1661,8 +1894,8 @@ class CameraController(
     }
 
     fun triggerFocus() {
-        if (fastMode) {
-            Log.d(TAG, "Trigger focus ignored in hyperfocal mode")
+        if (isFocusLocked()) {
+            Log.d(TAG, "Trigger focus ignored: focus is locked")
             return
         }
         triggerAutofocus()
@@ -1813,6 +2046,10 @@ class CameraController(
     }
 
     fun shutdown() {
+        isShutDown = true
+        mainHandler.removeCallbacksAndMessages(null)
+        onReadyChanged?.invoke(false)
+        onReadyChanged = null
         try {
             cameraOpenCloseLock.acquire()
 
@@ -1834,12 +2071,7 @@ class CameraController(
             captureSession = null
             cameraDevice?.close()
             cameraDevice = null
-            rawImageReader?.close()
-            rawImageReader = null
-            thumbnailImageReader?.close()
-            thumbnailImageReader = null
-            zslImageReader?.close()
-            zslImageReader = null
+            closeImageReaders()
             previewSurface?.release()
             previewSurface = null
         } catch (e: InterruptedException) {

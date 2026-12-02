@@ -17,11 +17,12 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.vandam.zero"
+        // Separate id so this fork installs next to the original Zero.
+        applicationId = "com.vandam.zero.lens"
         minSdk = 29
         targetSdk = 35
         versionCode = 11
-        versionName = "1.2.9"
+        versionName = "1.2.9-lens.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -84,5 +85,6 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
 
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
     implementation("androidx.core:core-splashscreen:1.2.0")
 }

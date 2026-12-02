@@ -1,0 +1,60 @@
+# Zero Lens
+
+A personal fork of [Zero](https://github.com/vandamd/zero) by Vandam Dinh (MIT license, kept as-is), tuned for the Light Phone III with Moment M-Series lenses. Installs next to the original Zero as **Zero Lens** (`com.vandam.zero.lens`) and saves into the same `Pictures/Zero` folder.
+
+## What's new
+
+**Lens profiles**
+- Native, Tele 58mm, Anamorphic Blue, Anamorphic Gold, Wide 18mm, Fisheye 14mm, Macro 10x
+- Swipe across the viewfinder to change lens, or tap the lens name in the right-hand panel. The name flashes big in the middle, with a haptic tick.
+- Fixed-focus profiles turn autofocus off and park the lens at the profile's distance: no hunting, no clicking. A `?` after the name means the lens isn't calibrated yet (it starts at Zero's old HF distance, 2.2m).
+- Native and Macro keep autofocus by default.
+- Flash is blocked on lens profiles (the mount covers the LED).
+
+**Calibration** (long-press the lens name)
+- The viewfinder zooms 3x and a focus slider appears. Drag until the subject is sharpest. The distance shows in the status spot.
+- **SAVE** stores it to that lens. **AF** switches that lens back to autofocus. **EXIT** cancels.
+
+**Metadata**
+- JPEGs get EXIF `LensMake` / `LensModel` (e.g. `Moment` / `Anamorphic 1.33x Blue Flare`), which Immich shows in the info panel.
+- File names get a lens tag: `ZERO_20261201_120000_TELE58.jpg`.
+- DNGs can't take lens tags after the fact, so the lens goes in the DNG description plus the file name.
+- **CPL** toggle in the right panel adds ` + PolarPro CPL` to the lens tag and `_CPL` to the file name.
+
+**Anamorphic**
+- The viewfinder shows the desqueezed picture with letterbox bars.
+- JPEGs are desqueezed on save (4000x3000 becomes 4000x2256, about 16:9; height is shrunk, nothing is upscaled). Status reads **DEVELOPING** while it works.
+- RAW stays squeezed (tagged).
+
+**Fixes**
+- Sideways photos: Zero reset its rotation to portrait every time it opened, so quick shots or flat-held shots saved portrait. It now starts from the last known angle (landscape by default), keeps it when the phone is flat, and HF uses the angle at the moment you press the shutter.
+- Dead shutter after resume: an old camera session could reopen the camera and steal it from the new one. The camera now reopens itself after errors, waits out the lock-screen resume bounce, and the status shows **WAIT** instead of **READY** until it can actually shoot. Pressing the shutter while not ready says **NOT READY** and kicks a reopen. A stuck capture resets itself after 6 seconds.
+
+All of Zero's existing controls work as before (long-press RGB/BW for OIS, long-press flash for viewfinder off, long-press grid for preview, long-press mode for red text, volume down to hide the UI).
+
+## Build
+
+This was written without access to Android's build servers, so it hasn't been compiled yet. If the build throws errors, paste them back to Claude.
+
+**Android Studio (easiest):** File > Open > this folder, let Gradle sync, then Build > Build App Bundle(s) / APK(s) > Build APK(s). The APK lands in `app/build/outputs/apk/debug/app-debug.apk`.
+
+**Terminal on the iMac:**
+```bash
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+**GitHub Actions (no local setup):** push this repo to a private GitHub repo, open Actions, run **Build Debug APK (Zero Lens)**, and download the `zero-lens-debug` artifact.
+
+Red text mode needs its permission granted again for the new app id:
+```bash
+adb shell pm grant com.vandam.zero.lens android.permission.WRITE_SECURE_SETTINGS
+```
+
+## Not yet
+
+- Video mode
+- Front (selfie) camera: first check whether Open Camera's switch-camera button works on the LP3
+- Editing profiles beyond calibration (rename, add, squeeze factor), plus export/import

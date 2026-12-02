@@ -182,7 +182,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: SecurityException) {
                 Log.e(
                     "ZeroColorFilter",
-                    "No permission - run: adb shell pm grant com.vandam.zero android.permission.WRITE_SECURE_SETTINGS",
+                    "No permission - run: adb shell pm grant com.vandam.zero.lens android.permission.WRITE_SECURE_SETTINGS",
                 )
             }
         }

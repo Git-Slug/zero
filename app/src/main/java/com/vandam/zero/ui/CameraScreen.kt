@@ -3,10 +3,14 @@ package com.vandam.zero.ui
 import android.Manifest
 import android.os.Build
 import android.view.TextureView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -47,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -58,6 +64,8 @@ import com.vandam.zero.BuildConfig
 import com.vandam.zero.CameraViewModel
 import com.vandam.zero.R
 import com.vandam.zero.camera.CameraController
+import com.vandam.zero.lens.LensProfile
+import com.vandam.zero.lens.LensProfiles
 import com.vandam.zero.ui.components.Crosshair
 import com.vandam.zero.ui.components.ExposureSlider
 import com.vandam.zero.ui.components.GridOverlay
@@ -183,8 +191,19 @@ private data class CameraUiState(
     val uiHidden: Boolean,
     val redTextMode: Boolean,
     val isMetering: Boolean,
+    val cameraReady: Boolean,
+    val profile: LensProfile,
+    val profileBanner: String?,
+    val cplEnabled: Boolean,
+    val calibrating: Boolean,
+    val calibrationDiopters: Float,
+    val minFocusDiopters: Float,
 ) {
     val isBusy: Boolean get() = isCapturing || isSaving
+
+    /** Short label for the status panel; "?" marks a fixed-focus profile that hasn't been calibrated. */
+    val profileLabel: String
+        get() = if (profile.fixedFocus && !profile.calibrated) profile.shortName + "?" else profile.shortName
     val isRawMode: Boolean get() = outputFormat == CameraController.OUTPUT_FORMAT_RAW
     val exposureText: String get() = if (exposureValue == 0f) "0.0" else "%+.1f".format(exposureValue)
     val textColor: androidx.compose.ui.graphics.Color
@@ -223,6 +242,14 @@ private fun rememberCameraUiState(viewModel: CameraViewModel): CameraUiState {
     val uiHidden by viewModel.uiHidden.collectAsState()
     val redTextMode by viewModel.redTextMode.collectAsState()
     val isMetering by viewModel.isMetering.collectAsState()
+    val cameraReady by viewModel.cameraReady.collectAsState()
+    val profiles by viewModel.profiles.collectAsState()
+    val activeProfileIndex by viewModel.activeProfileIndex.collectAsState()
+    val profileBanner by viewModel.profileBanner.collectAsState()
+    val cplEnabled by viewModel.cplEnabled.collectAsState()
+    val calibrating by viewModel.calibrating.collectAsState()
+    val calibrationDiopters by viewModel.calibrationDiopters.collectAsState()
+    val minFocusDiopters by viewModel.minFocusDiopters.collectAsState()
 
     return CameraUiState(
         showFlash = showFlash,
@@ -250,6 +277,13 @@ private fun rememberCameraUiState(viewModel: CameraViewModel): CameraUiState {
         uiHidden = uiHidden,
         redTextMode = redTextMode,
         isMetering = isMetering,
+        cameraReady = cameraReady,
+        profile = profiles.getOrElse(activeProfileIndex) { profiles.first() },
+        profileBanner = profileBanner,
+        cplEnabled = cplEnabled,
+        calibrating = calibrating,
+        calibrationDiopters = calibrationDiopters,
+        minFocusDiopters = minFocusDiopters,
     )
 }
 
@@ -631,6 +665,7 @@ private fun CameraPreviewArea(
         CameraTextureView(
             uiState = uiState,
             viewModel = viewModel,
+            haptic = haptic,
         )
 
         if (!uiState.showFlash && !uiState.cameraHidden && !uiState.uiHidden) {
@@ -650,7 +685,14 @@ private fun CameraPreviewArea(
             }
         }
 
-        if (!uiState.uiHidden) {
+        if (!uiState.uiHidden && uiState.calibrating) {
+            CalibrationPanel(
+                uiState = uiState,
+                viewModel = viewModel,
+            )
+        }
+
+        if (!uiState.uiHidden && !uiState.calibrating) {
             SliderPanel(
                 sliderMode = uiState.sliderMode,
                 exposureValue = uiState.exposureValue,
@@ -669,9 +711,16 @@ private fun CameraPreviewArea(
             StatusPanel(
                 uiState = uiState,
                 viewModel = viewModel,
+                haptic = haptic,
                 showStatusText = !uiState.uiHidden,
             )
         }
+
+        ProfileBanner(
+            text = uiState.profileBanner,
+            color = uiState.textColor,
+            onTimeout = { viewModel.clearProfileBanner() },
+        )
 
         ShutterFlashEffect(
             showFlash = uiState.showFlash,
@@ -704,6 +753,7 @@ private fun CameraPreviewArea(
 private fun CameraTextureView(
     uiState: CameraUiState,
     viewModel: CameraViewModel,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
 ) {
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -729,9 +779,17 @@ private fun CameraTextureView(
         }
     }
 
+    val swipeThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+
     AndroidView(
         factory = { ctx ->
-            viewModel.createPreviewView(ctx).also { textureViewRef = it }
+            viewModel.createPreviewView(ctx).also { tv ->
+                textureViewRef = tv
+                // ON_RESUME may have fired before this view existed; bind now in that case.
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    viewModel.onResume(tv)
+                }
+            }
         },
         modifier =
             Modifier
@@ -748,10 +806,36 @@ private fun CameraTextureView(
                             )
                         }
                     }
+                }.pointerInput(uiState.uiHidden, uiState.calibrating) {
+                    // Swipe across the viewfinder to change lens profiles. The UI is drawn for
+                    // holding the phone sideways (right edge up), so the user's left/right is
+                    // this portrait view's up/down: finger toward the top = swipe left = next.
+                    if (!uiState.uiHidden && !uiState.calibrating) {
+                        var totalDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onDragEnd = {
+                                when {
+                                    totalDrag < -swipeThresholdPx -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.nextProfile()
+                                    }
+
+                                    totalDrag > swipeThresholdPx -> {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.previousProfile()
+                                    }
+                                }
+                                totalDrag = 0f
+                            },
+                            onDragCancel = { totalDrag = 0f },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDrag += dragAmount
+                            },
+                        )
+                    }
                 },
-        update = { textureView ->
-            viewModel.bindCamera(textureView)
-        },
     )
 }
 
@@ -843,6 +927,7 @@ private fun SliderPanel(
 private fun StatusPanel(
     uiState: CameraUiState,
     viewModel: CameraViewModel,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
     modifier: Modifier = Modifier,
     showStatusText: Boolean = true,
 ) {
@@ -871,12 +956,48 @@ private fun StatusPanel(
             }
         }
 
+        if (showStatusText && uiState.calibrating) {
+            CalibrationButtons(uiState = uiState, viewModel = viewModel, haptic = haptic)
+        } else if (showStatusText) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(CameraDimens.toolbarItemSpacing),
+            ) {
+                // Tap: next lens. Long-press: calibrate this lens.
+                ToolbarTextButton(
+                    text = uiState.profileLabel,
+                    color = uiState.textColor,
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.nextProfile()
+                    },
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.startCalibration()
+                    },
+                )
+
+                ToolbarTextButton(
+                    text = "CPL",
+                    color = uiState.textColor,
+                    alpha = if (uiState.cplEnabled) 1f else 0.3f,
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.toggleCpl()
+                    },
+                )
+            }
+        }
+
         if (showStatusText) {
             Text(
                 text =
                     when {
+                        !uiState.cameraReady -> "WAIT"
+                        uiState.calibrating -> LensProfiles.formatDistance(uiState.calibrationDiopters)
                         uiState.isMetering -> "METERING"
                         uiState.isCapturing -> "HOLD"
+                        uiState.isSaving && uiState.profile.isAnamorphic -> "DEVELOPING"
                         uiState.isSaving -> "SAVING"
                         else -> "READY"
                     },
@@ -884,6 +1005,166 @@ private fun StatusPanel(
                 style = CameraTypography.toolbarText,
                 modifier = Modifier.rotateVertically(clockwise = true),
             )
+        }
+    }
+}
+
+/**
+ * SAVE / AF / EXIT controls shown in the status panel while calibrating.
+ */
+@Composable
+private fun CalibrationButtons(
+    uiState: CameraUiState,
+    viewModel: CameraViewModel,
+    haptic: androidx.compose.ui.hapticfeedback.HapticFeedback,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(CameraDimens.toolbarItemSpacing),
+    ) {
+        ToolbarTextButton(
+            text = "SAVE",
+            color = uiState.textColor,
+            onTap = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.saveCalibration()
+            },
+        )
+        ToolbarTextButton(
+            text = "AF",
+            color = uiState.textColor,
+            onTap = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.setActiveProfileAutofocus()
+            },
+        )
+        ToolbarTextButton(
+            text = "EXIT",
+            color = uiState.textColorVariant,
+            onTap = {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.cancelCalibration()
+            },
+        )
+    }
+}
+
+/**
+ * Focus calibration: the viewfinder is magnified and this slider moves the lens directly.
+ * The slider is squared so the useful range near infinity gets most of the travel.
+ */
+@Composable
+private fun CalibrationPanel(
+    uiState: CameraUiState,
+    viewModel: CameraViewModel,
+) {
+    val maxDiopters = uiState.minFocusDiopters.coerceAtLeast(0.1f)
+    val fraction = kotlin.math.sqrt((uiState.calibrationDiopters / maxDiopters).coerceIn(0f, 1f))
+
+    fun dioptersAt(
+        x: Float,
+        width: Float,
+    ): Float {
+        val f = (x / width).coerceIn(0f, 1f)
+        return f * f * maxDiopters
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Canvas(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(CameraDimens.sliderHeight)
+                        .padding(
+                            start = CameraDimens.sliderHorizontalPadding,
+                            end = CameraDimens.sliderHorizontalPadding + CameraDimens.statusPanelWidth,
+                            top = CameraDimens.sliderVerticalPadding,
+                            bottom = CameraDimens.sliderVerticalPadding,
+                        ).pointerInput(maxDiopters) {
+                            detectDragGestures { change, _ ->
+                                change.consume()
+                                viewModel.setCalibrationDiopters(dioptersAt(change.position.x, size.width.toFloat()))
+                            }
+                        }.pointerInput(maxDiopters) {
+                            detectTapGestures { offset ->
+                                viewModel.setCalibrationDiopters(dioptersAt(offset.x, size.width.toFloat()))
+                            }
+                        },
+            ) {
+                val centerY = size.height / 2f
+                drawLine(
+                    color = CameraColors.overlay,
+                    start = Offset(0f, centerY),
+                    end = Offset(size.width, centerY),
+                    strokeWidth = CameraDimens.sliderTrackStrokeWidth,
+                )
+                val thumbX = fraction * size.width
+                drawLine(
+                    color = CameraColors.onSurface,
+                    start = Offset(thumbX, 0f),
+                    end = Offset(thumbX, size.height),
+                    strokeWidth = CameraDimens.sliderThumbStrokeWidth,
+                )
+            }
+        }
+
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(bottom = CameraDimens.previewBottomPadding),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Text(
+                text = uiState.profile.name.uppercase(),
+                color = uiState.textColor,
+                style = CameraTypography.toolbarText,
+                modifier = Modifier.rotateVertically(clockwise = true),
+            )
+        }
+    }
+}
+
+/**
+ * Big lens name that flashes in the middle of the viewfinder after switching profiles.
+ */
+@Composable
+private fun ProfileBanner(
+    text: String?,
+    color: androidx.compose.ui.graphics.Color,
+    onTimeout: () -> Unit,
+) {
+    // Keep the last name around so it can fade out after the banner is cleared.
+    var lastText by remember { mutableStateOf("") }
+    val shownText = text ?: lastText
+    val alpha by animateFloatAsState(
+        targetValue = if (text != null) 1f else 0f,
+        label = "profileBannerAlpha",
+    )
+
+    if (alpha > 0f) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = shownText.uppercase(),
+                color = color,
+                style = CameraTypography.toolbarText.copy(fontSize = 44.sp),
+                modifier =
+                    Modifier
+                        .alpha(alpha)
+                        .rotateVertically(clockwise = true),
+            )
+        }
+    }
+
+    LaunchedEffect(text) {
+        if (text != null) {
+            lastText = text
+            delay(CameraTiming.PROFILE_BANNER_DURATION_MS)
+            onTimeout()
         }
     }
 }
