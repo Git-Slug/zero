@@ -70,6 +70,12 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
 - **Send the two bug fixes upstream to Zero** (sideways photos, dead shutter), separate from the lens features
 - **Video mode** (per profile, fixed focus; fisheye first)
 - **Front (selfie) camera:** first check whether Open Camera's switch-camera button works on the LP3
+- **Camera-to-print flow** (Immich keeps backing up as normal; printing starts from Glimpse):
+  - After each shot, the photo pops up big as an instant print: white border, cropped to the 2x3 sticker shape, sitting slightly crooked. Replaces Zero's corner preview (same long-press on the grid icon toggles it).
+  - Flick it away to dismiss (no spin). Pressing the shutter again clears it instantly.
+  - Tap it and it straightens up for editing; once the edit looks right, print.
+  - Print hands the photo to the stripped Liene app (needs the Liene mod to accept a handed-over photo; until then it just opens Liene).
+- **Optional date stamp:** retro orange corner date, like an old film camera
 - **Print to the Liene Pearl N200 Pro** (2x3 sticker printer, Bluetooth only; Android's built-in printing can't see it, and the Liene app doesn't accept shared photos):
   - *Direct print button in Glimpse:* record the Bluetooth traffic on the Pixel 6 Pro while the Liene app prints, plus read the Liene app's code, then print from Glimpse with no Liene app. Big, not guaranteed.
   - *Stripped Liene app:* mod Liene Photo down to a black theme and just pick photo, then print (same idea as the Lithium/Cardzilla builds). More likely to work soon.
