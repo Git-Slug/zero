@@ -60,8 +60,13 @@ Red text mode needs its permission granted again for the new app id:
 adb shell pm grant com.vandam.zero.lens android.permission.WRITE_SECURE_SETTINGS
 ```
 
-## Not yet
+## Maybe someday
 
-- Video mode
-- Front (selfie) camera: first check whether Open Camera's switch-camera button works on the LP3
-- Editing profiles beyond calibration (rename, add, squeeze factor), plus export/import
+Noodling, not committed. Build v1 for personal use first; the profile list is already stored as editable data, so opening it up later costs the same.
+
+- **Profile editor:** reorder, add, duplicate, hide, delete; edit name, short label, file tag, lens make/model, squeeze, flash, focus mode
+- **Import/export profiles** as a small file (lens names and squeeze carry over; focus needs recalibrating per phone/mount)
+- **Public release:** own app id, signed release builds, GitHub releases for Obtainium, credit Zero (MIT)
+- **Send the two bug fixes upstream to Zero** (sideways photos, dead shutter), separate from the lens features
+- **Video mode** (per profile, fixed focus; fisheye first)
+- **Front (selfie) camera:** first check whether Open Camera's switch-camera button works on the LP3
