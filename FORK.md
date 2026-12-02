@@ -71,7 +71,7 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
 - **Video mode** (per profile, fixed focus; fisheye first)
 - **Front (selfie) camera:** first check whether Open Camera's switch-camera button works on the LP3
 - **Camera-to-print flow** (Immich keeps backing up as normal; printing starts from Glimpse):
-  - After each shot, the photo pops up big, borderless on true AMOLED black, cropped to the 2x3 sticker shape, sitting slightly crooked. Replaces Zero's corner preview (same long-press on the grid icon toggles it).
+  - After each shot, the photo pops up big, on true AMOLED black, cropped to the 2x3 sticker shape, sitting slightly crooked. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background. Replaces Zero's corner preview (same long-press on the grid icon toggles it).
   - Flick it away to dismiss (no spin). Pressing the shutter again clears it instantly.
   - Tap it and it straightens up for editing; once the edit looks right, print.
   - Print hands the photo to the stripped Liene app (needs the Liene mod to accept a handed-over photo; until then it just opens Liene).
