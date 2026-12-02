@@ -70,11 +70,13 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
 - **Send the two bug fixes upstream to Zero** (sideways photos, dead shutter), separate from the lens features
 - **Video mode** (per profile, fixed focus; fisheye first)
 - **Front (selfie) camera:** first check whether Open Camera's switch-camera button works on the LP3
-- **Camera-to-print flow** (Immich keeps backing up as normal; printing starts from Glimpse):
-  - After each shot, the photo pops up big, on true AMOLED black, cropped to the 2x3 sticker shape, sitting slightly crooked. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background. Replaces Zero's corner preview (same long-press on the grid icon toggles it).
-  - Flick it away to dismiss (no spin). Pressing the shutter again clears it instantly.
-  - Tap it and it straightens up for editing; once the edit looks right, print.
-  - Print hands the photo to the stripped Liene app (needs the Liene mod to accept a handed-over photo; until then it just opens Liene).
+- **Camera-to-print flow** (Immich keeps backing up as normal). Shooting stays fast with no popups; printing is its own mode.
+  - **Glimpse shoots** with a DEVELOP button. All the fun stuff lives in Glimpse (code we control): the develop mode below, the print countdown, the date stamp.
+  - **DEVELOP mode:** the day's photos as a stack of crooked cards on true AMOLED black, cropped to the 2x3 sticker shape. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background.
+    - Flick away = skip (no spin). Nothing is ever deleted; every shot is saved and backed up as normal.
+    - Tap = the card straightens up for editing; once the edit looks right, print.
+    - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
+  - **The modded Liene app stays thin:** it only accepts the photo from Glimpse and prints it. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
 - **Optional date stamp:** retro orange corner date, like an old film camera
 - **Print to the Liene Pearl N200 Pro** (2x3 sticker printer, Bluetooth only; Android's built-in printing can't see it, and the Liene app doesn't accept shared photos):
   - *Direct print button in Glimpse:* record the Bluetooth traffic on the Pixel 6 Pro while the Liene app prints, plus read the Liene app's code, then print from Glimpse with no Liene app. Big, not guaranteed.
