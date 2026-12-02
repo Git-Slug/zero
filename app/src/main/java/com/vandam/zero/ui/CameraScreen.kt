@@ -206,6 +206,10 @@ private data class CameraUiState(
     val profileLabel: String
         get() = if (profile.fixedFocus && !profile.calibrated) profile.shortName + "?" else profile.shortName
     val isRawMode: Boolean get() = outputFormat == CameraController.OUTPUT_FORMAT_RAW
+
+    /** Saving with an extra develop pass (anamorphic desqueeze or IRID). */
+    val isDeveloping: Boolean
+        get() = isSaving && !isRawMode && (profile.isAnamorphic || colorStyle == ColorStyle.IRID)
     val exposureText: String get() = if (exposureValue == 0f) "0.0" else "%+.1f".format(exposureValue)
     val textColor: androidx.compose.ui.graphics.Color
         get() = if (redTextMode) CameraColors.red else CameraColors.onSurface
@@ -991,7 +995,7 @@ private fun StatusPanel(
                         uiState.calibrating -> LensProfiles.formatDistance(uiState.calibrationDiopters)
                         uiState.isMetering -> "METERING"
                         uiState.isCapturing -> "HOLD"
-                        uiState.isSaving && !uiState.isRawMode && (uiState.profile.isAnamorphic || uiState.colorStyle == ColorStyle.IRID) -> "DEVELOPING"
+                        uiState.isDeveloping -> "DEVELOPING"
                         uiState.isSaving -> "SAVING"
                         else -> "READY"
                     },
