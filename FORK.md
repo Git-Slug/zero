@@ -74,7 +74,15 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
   - **Glimpse shoots** with a DEVELOP button. All the fun stuff lives in Glimpse (code we control): the develop mode below, the print countdown, the date stamp.
   - **DEVELOP mode:** the day's photos as a stack of crooked cards on true AMOLED black, cropped to the 2x3 sticker shape. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background.
     - Flick away = skip (no spin). Nothing is ever deleted; every shot is saved and backed up as normal.
-    - Tap = the card straightens up into "about to print" mode, then print. No editing, no rotating: the 2x3 crop is automatic.
+    - Tap = the card straightens up into "about to print" mode. The 2x3 crop is automatic; no editing beyond the walkthrough steps below.
+    - **Light Phone-style walkthrough** (text only, all black), one question per screen, e.g. PRINT THIS ONE? > STRAIGHTEN > LOOK > DATE STAMP > SAVE A COPY OR JUST PRINT? > PRINTING. The save step gives the choice to keep a styled copy (extra storage) or just print.
+    - **Physical buttons, only inside DEVELOP** (camera mode keeps Zero's mapping):
+      - Half-press shutter (focus) = yes / next step
+      - Volume down = no / skip
+      - Volume up = back one step
+      - Wheel = straighten, only on that step; brightness everywhere else. Needs testing: unknown whether LightOS passes wheel turns to apps (check with Key Mapper's trigger recorder; also exclude Glimpse from the Key Mapper wheel-tap = back rule)
+      - Full shutter press = back to shooting
+      - Home: untouched
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
   - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
 - **Optional date stamp:** retro orange corner date, like an old film camera
