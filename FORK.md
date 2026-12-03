@@ -80,9 +80,11 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
       - Half-press shutter (focus) = yes / next step
       - Volume down = no / skip
       - Volume up = back one step
-      - Wheel = straighten, only on that step; brightness everywhere else. Needs testing: unknown whether LightOS passes wheel turns to apps (check with Key Mapper's trigger recorder; also exclude Glimpse from the Key Mapper wheel-tap = back rule)
+      - Wheel = the dial for steps that pick a value (straighten, look, date stamp style); brightness everywhere else. Needs testing: unknown whether LightOS passes wheel turns to apps (check with Key Mapper's trigger recorder; also exclude Glimpse from the Key Mapper wheel-tap = back rule)
       - Full shutter press = back to shooting
       - Home: untouched
+    - **Last step is configurable ("Send to")**, picked once in settings: the stripped Liene app (Ricky's default), Immich (it already accepts shared photos), a gallery app, any app that takes images, or ask every time. Optionally keep the original and the final copy side by side.
+    - **Mini key mapper in settings:** let people remap which button does yes / no / back / dial inside DEVELOP (for a public release).
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
   - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
 - **Optional date stamp:** retro orange corner date, like an old film camera
