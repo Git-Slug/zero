@@ -89,6 +89,8 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
     - **Mini key mapper in settings:** let people remap which button does yes / no / back / dial inside DEVELOP (for a public release).
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
   - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
+- **Use Light's own SDK components** (LightOS SDK: open source, Jetpack Compose UI library, emulator) so Glimpse's screens look native, and a possible future Tool Library submission (tools must be open source).
+- **Field notes (hidden feature):** per-lens tips from the Lenses doc, shown full screen in the Light style. Gesture TBD, since long-pressing the lens name already opens calibration (maybe double-tap the lens name).
 - **Optional date stamp:** retro orange corner date, like an old film camera
 - **Print to the Liene Pearl N200 Pro** (2x3 sticker printer, Bluetooth only; Android's built-in printing can't see it, and the Liene app doesn't accept shared photos):
   - *Direct print button in Glimpse:* record the Bluetooth traffic on the Pixel 6 Pro while the Liene app prints, plus read the Liene app's code, then print from Glimpse with no Liene app. Big, not guaranteed.
