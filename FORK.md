@@ -75,6 +75,7 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
   - **DEVELOP mode:** the day's photos as a stack of crooked cards on true AMOLED black, cropped to the 2x3 sticker shape. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background.
     - Flick away = skip (no spin). Nothing is ever deleted; every shot is saved and backed up as normal.
     - Tap = the card straightens up into "about to print" mode. The 2x3 crop is automatic; no editing beyond the walkthrough steps below.
+    - **Brightness first:** entering DEVELOP opens with a "set your brightness now" screen where the wheel still controls brightness; half-press to continue, then the wheel becomes the dial for the steps.
     - **Light Phone-style walkthrough** (text only, all black), one question per screen, e.g. PRINT THIS ONE? > STRAIGHTEN > LOOK > DATE STAMP > SAVE A COPY OR JUST PRINT? > PRINTING. The save step gives the choice to keep a styled copy (extra storage) or just print.
     - **Physical buttons, only inside DEVELOP** (camera mode keeps Zero's mapping):
       - Half-press shutter (focus) = yes / next step
@@ -83,7 +84,7 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
       - Wheel = the dial for steps that pick a value (straighten, look, date stamp style); brightness everywhere else. Needs testing: unknown whether LightOS passes wheel turns to apps (check with Key Mapper's trigger recorder; also exclude Glimpse from the Key Mapper wheel-tap = back rule)
       - Full shutter press = back to shooting
       - Home: untouched
-    - **Last step is configurable ("Send to")**, picked once in settings: the stripped Liene app (Ricky's default), Immich (it already accepts shared photos), a gallery app, any app that takes images, or ask every time. Optionally keep the original and the final copy side by side.
+    - **Last step is configurable ("Send to")**, picked once in settings from Glimpse's own text list (never the stock Android share sheet; after choosing, photos go straight to that app): the stripped Liene app (Ricky's default), Immich (it already accepts shared photos), a gallery app, any app that takes images, or ask every time. Optionally keep the original and the final copy side by side.
     - **Mini key mapper in settings:** let people remap which button does yes / no / back / dial inside DEVELOP (for a public release).
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
   - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
