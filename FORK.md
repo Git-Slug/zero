@@ -74,9 +74,9 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
   - **Glimpse shoots** with a DEVELOP button. All the fun stuff lives in Glimpse (code we control): the develop mode below, the print countdown, the date stamp.
   - **DEVELOP mode:** the day's photos as a stack of crooked cards on true AMOLED black, cropped to the 2x3 sticker shape. To consider: a thin border that isn't pure black (dark gray hairline) so dark shots don't vanish into the background.
     - Flick away = skip (no spin). Nothing is ever deleted; every shot is saved and backed up as normal.
-    - Tap = the card straightens up for editing; once the edit looks right, print.
+    - Tap = the card straightens up into "about to print" mode, then print. No editing, no rotating: the 2x3 crop is automatic.
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
-  - **The modded Liene app stays thin:** it only accepts the photo from Glimpse and prints it. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
+  - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
 - **Optional date stamp:** retro orange corner date, like an old film camera
 - **Print to the Liene Pearl N200 Pro** (2x3 sticker printer, Bluetooth only; Android's built-in printing can't see it, and the Liene app doesn't accept shared photos):
   - *Direct print button in Glimpse:* record the Bluetooth traffic on the Pixel 6 Pro while the Liene app prints, plus read the Liene app's code, then print from Glimpse with no Liene app. Big, not guaranteed.
