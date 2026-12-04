@@ -8,9 +8,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -961,17 +964,13 @@ private fun StatusPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(CameraDimens.toolbarItemSpacing),
             ) {
-                // Tap: next lens. Long-press: calibrate this lens.
+                // Tap: next lens. (Long-press is reserved for field notes later.)
                 ToolbarTextButton(
                     text = uiState.profileLabel,
                     color = uiState.textColor,
                     onTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.nextProfile()
-                    },
-                    onLongPress = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.startCalibration()
                     },
                 )
 
@@ -1001,7 +1000,26 @@ private fun StatusPanel(
                     },
                 color = uiState.textColor,
                 style = CameraTypography.toolbarText,
-                modifier = Modifier.rotateVertically(clockwise = true),
+                modifier =
+                    Modifier
+                        .rotateVertically(clockwise = true)
+                        .pointerInput(uiState.calibrating) {
+                            // Deliberately tucked away: hold the status word (READY) for 2 seconds
+                            // to calibrate the current lens, so a dialed-in lens stays dialed in.
+                            if (!uiState.calibrating) {
+                                awaitEachGesture {
+                                    awaitFirstDown()
+                                    val released =
+                                        withTimeoutOrNull(CameraTiming.CALIBRATION_HOLD_MS) {
+                                            waitForUpOrCancellation()
+                                        }
+                                    if (released == null) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.startCalibration()
+                                    }
+                                }
+                            }
+                        },
             )
         }
     }

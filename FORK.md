@@ -11,7 +11,7 @@ A personal fork of [Zero](https://github.com/vandamd/zero) by Vandam Dinh (MIT l
 - Native and Macro keep autofocus by default.
 - Flash is blocked on lens profiles (the mount covers the LED).
 
-**Calibration** (long-press the lens name)
+**Calibration** (deliberately tucked away: hold the READY status word for 2 seconds)
 - The viewfinder zooms 3x and a focus slider appears. Drag until the subject is sharpest. The distance shows in the status spot.
 - **SAVE** stores it to that lens. **AF** switches that lens back to autofocus. **EXIT** cancels.
 
@@ -90,7 +90,7 @@ Noodling, not committed. Build v1 for personal use first; the profile list is al
     - Print countdown: prints left in the pack (paper/ribbon). If the printer can't report it, Glimpse counts and you reset it when loading a new pack.
   - **The modded Liene app stays thin:** it only accepts the photo from Glimpse, shows its printing animation (keep that), and prints. If the Bluetooth protocol ever gets cracked, Glimpse prints directly and Liene drops out.
 - **Use Light's own SDK components** (LightOS SDK: open source, Jetpack Compose UI library, emulator) so Glimpse's screens look native, and a possible future Tool Library submission (tools must be open source).
-- **Field notes (hidden feature):** per-lens tips from the Lenses doc, shown full screen in the Light style. Gesture TBD, since long-pressing the lens name already opens calibration (maybe double-tap the lens name).
+- **Field notes (hidden feature):** per-lens tips from the Lenses doc, shown full screen in the Light style. Long-press the lens name (freed up now that calibration moved to the 2-second hold on READY).
 - **Optional date stamp:** retro orange corner date, like an old film camera
 - **Print to the Liene Pearl N200 Pro** (2x3 sticker printer, Bluetooth only; Android's built-in printing can't see it, and the Liene app doesn't accept shared photos):
   - *Direct print button in Glimpse:* record the Bluetooth traffic on the Pixel 6 Pro while the Liene app prints, plus read the Liene app's code, then print from Glimpse with no Liene app. Big, not guaranteed.
