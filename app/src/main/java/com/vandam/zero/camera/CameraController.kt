@@ -2171,19 +2171,9 @@ class CameraController(
             }
 
             if (!shouldApply && style == ColorStyle.IRID) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && tv.width > 0 && tv.height > 0) {
-                    try {
-                        val shader = android.graphics.RuntimeShader(IRID_SHADER)
-                        shader.setFloatUniform("size", tv.width.toFloat(), tv.height.toFloat())
-                        shader.setFloatUniform("strength", IRID_STRENGTH)
-                        tv.setRenderEffect(android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content"))
-                        Log.d(TAG, "Applied IRID shader to preview")
-                    } catch (e: Exception) {
-                        // Shader trouble shouldn't take the viewfinder down; photos still get IRID.
-                        Log.e(TAG, "IRID preview shader failed", e)
-                        tv.setRenderEffect(null)
-                    }
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // No live IRID in the viewfinder: the shader froze the UI on the LP3.
+                // Photos still get IRID when they're saved.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     tv.setRenderEffect(null)
                 }
                 return@post
