@@ -1,0 +1,58 @@
+name: Glimpse build
+
+# Every push to the glimpse branch builds an APK and publishes it as a GitHub release,
+# which Obtainium on the Light Phone picks up as an update.
+on:
+  push:
+    branches: [glimpse]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GLIMPSE_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android platform 35
+        run: yes | sdkmanager "build-tools;35.0.0" "platforms;android-35" > /dev/null
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Build APK
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --console=plain 2>&1 | tee build.log
+      - name: Publish build log on failure (for Claude to read)
+        if: failure()
+        run: |
+          git config user.name "glimpse-ci"
+          git config user.email "glimpse-ci@users.noreply.github.com"
+          mkdir -p /tmp/log && cp build.log /tmp/log/build.log
+          echo "${{ github.sha }}" > /tmp/log/commit.txt
+          git checkout --orphan ci-logs
+          git rm -rf --quiet . || true
+          cp /tmp/log/* .
+          git add build.log commit.txt
+          git commit -m "Build log for ${{ github.sha }}"
+          git push -f origin ci-logs
+      - name: Name the APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk glimpse-${{ github.run_number }}.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: glimpse-${{ github.run_number }}
+          name: Glimpse build ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          body: ${{ github.event.head_commit.message }}
+          files: glimpse-${{ github.run_number }}.apk
+          make_latest: true

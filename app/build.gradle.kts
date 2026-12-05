@@ -21,8 +21,10 @@ android {
         applicationId = "com.vandam.zero.lens"
         minSdk = 29
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.2.9-lens.1"
+        // CI sets GLIMPSE_BUILD_NUMBER so every build is a higher version (Obtainium needs that).
+        val buildNumber = System.getenv("GLIMPSE_BUILD_NUMBER")?.toIntOrNull()
+        versionCode = if (buildNumber != null) 100 + buildNumber else 11
+        versionName = if (buildNumber != null) "1.2.9-glimpse.$buildNumber" else "1.2.9-glimpse.local"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,7 +38,22 @@ android {
         }
     }
 
+    signingConfigs {
+        // Dev key committed on purpose: every build (GitHub or the iMac) is signed the same way,
+        // so updates install over each other and lens calibrations survive. Swap for a private
+        // release key before any public release.
+        create("glimpseDev") {
+            storeFile = rootProject.file("signing/glimpse-dev.jks")
+            storePassword = "glimpse-dev"
+            keyAlias = "glimpse"
+            keyPassword = "glimpse-dev"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("glimpseDev")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
