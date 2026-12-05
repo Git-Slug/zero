@@ -41,21 +41,20 @@ All of Zero's existing controls work as before (long-press RGB/BW for OIS, long-
 
 ## Build
 
-This was written without access to Android's build servers, so it hasn't been compiled yet. If the build throws errors, paste them back to Claude.
+Lives on the `glimpse` branch of github.com/Git-Slug/zero. Every push to that branch builds an APK on GitHub and publishes it as a release named `glimpse-<number>`.
 
-**Android Studio (easiest):** File > Open > this folder, let Gradle sync, then Build > Build App Bundle(s) / APK(s) > Build APK(s). The APK lands in `app/build/outputs/apk/debug/app-debug.apk`.
+**Install and update with Obtainium (on the Light Phone):** add `https://github.com/Git-Slug/zero` as a GitHub source. Each new build shows up as an update.
 
-**Terminal on the iMac:**
+**Signing:** builds use the dev key in `signing/` so every build installs over the last one and calibrations survive. Swap it for a private key before any public release (that will need one reinstall).
+
+**Build on the iMac instead (optional):** same key, so it's interchangeable.
 ```bash
 export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-**GitHub Actions (no local setup):** push this repo to a private GitHub repo, open Actions, run **Build Debug APK (Zero Lens)**, and download the `zero-lens-debug` artifact.
-
-Red text mode needs its permission granted again for the new app id:
+Red text mode needs its permission granted for the new app id (Luma can handle the gray filter instead):
 ```bash
 adb shell pm grant com.vandam.zero.lens android.permission.WRITE_SECURE_SETTINGS
 ```
